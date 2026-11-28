@@ -1,17 +1,25 @@
 # Telegram Gemini Summary Bot
 
-Private Telegram bot that reads allowed Telegram channel posts, opens links in the post, and replies with a colloquial Iranian Farsi summary using Gemini.
+Telegram bot that summarizes permitted posts, linked articles, and images in friendly, colloquial Iranian Farsi using Gemini.
 
 ## Features
 
-- Deny-by-default allowlist for users, chats, and source channel usernames.
-- Replies only to automatic channel-post forwards in linked discussion groups, so the output appears as a channel comment.
-- Ignores normal discussion messages.
-- Skips 24-hour daily digest posts.
-- Excludes URLs from generated summaries.
-- Keeps Telethon session files outside the repo by default.
+- Allowlist-based access for Telegram users, chats, and channel usernames.
+- Summarizes text, links, and photos sent in authorized private chats.
+- Comments on automatic channel-post forwards in allowed linked discussion groups; ignores ordinary group messages and direct channel-post updates.
+- Supports short conversational replies to bot messages in authorized private chats. This conversational path is text-only and does not fetch new links or images.
+- Reads X/Twitter posts, including direct status links from FxTwitter, FixupX, and VxTwitter.
+- Collects discoverable same-author thread posts and verifies their author IDs and reply-parent relationships. Other people's replies are excluded.
+- Includes explicitly quoted posts as separately attributed context, including their photos and external article links. Does not recursively expand nested quotes or the quoted author's thread.
+- Fetches external articles linked by the included posts, using expanded URLs supplied by the tweet API where available.
+- Sends downloaded tweet photos to Gemini alongside the text; only Twitter's media CDN is accepted for this image path.
+- Skips recognized daily digests and requests summaries without URLs.
+- Supplies the current date/time in `America/Los_Angeles` to Gemini.
+- Keeps Telethon session files outside the repository by default.
 
 ## Setup
+
+Use Python 3.10 or newer.
 
 ```bash
 python3 -m venv .venv
@@ -19,16 +27,16 @@ python3 -m venv .venv
 cp .env.example .env
 ```
 
-Edit `.env` and set your private values:
+Set the following in `.env`:
 
 ```env
-TELEGRAM_BOT_TOKEN=...
-TELEGRAM_API_ID=...
-TELEGRAM_API_HASH=...
-GEMINI_API_KEY=...
+TELEGRAM_BOT_TOKEN=your_botfather_token
+TELEGRAM_API_ID=your_telegram_api_id
+TELEGRAM_API_HASH=your_telegram_api_hash
+GEMINI_API_KEY=your_gemini_api_key
 ```
 
-Access is denied unless allowlists are set:
+Configure permitted users and/or chats:
 
 ```env
 ALLOWED_USER_IDS=your_telegram_user_id
@@ -36,21 +44,49 @@ ALLOWED_CHAT_IDS=your_discussion_group_chat_id
 ALLOWED_CHANNEL_USERNAMES=your_channel_username
 ```
 
+Each allowlist accepts comma-separated values. Update access is granted if the user ID, chat ID, or chat username matches its corresponding list. Empty lists do not grant access. For Telegram post URLs, a nonempty `ALLOWED_CHANNEL_USERNAMES` additionally restricts which source channels may be fetched; leaving that list empty does not restrict source channels for otherwise authorized callers.
+
+Optional settings:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `BOT3_GEMINI_MODEL` | `gemini-4-hydrogen` | Gemini model name; choose a model available to your API account. `GEMINI_MODEL` is not used by this version. |
+| `MAX_LINKS` | `3` | Maximum top-level URLs extracted from a Telegram message. |
+| `MAX_PAGE_CHARS` | `20000` | Maximum text characters retained per top-level fetched page/thread, including article text. |
+| `TELETHON_SESSION` | `~/.local/share/telegram-gemini-summary-bot/telegram_user_session` | Session path. Leave the variable unset to use the default, rather than setting it to an empty string. |
+
 Run:
 
 ```bash
 ./run.sh
 ```
 
-On first run, Telethon may ask you to log in to the Telegram user account that has access to the channels you want to summarize.
+The launcher installs dependencies into `.venv` and starts `bot.py`. On first run, Telethon may request interactive login to the Telegram user account that can read your source channels. Protect its session files like credentials. Restart the process after changing code or configuration; avoid running multiple polling instances with the same bot token.
 
 ## Channel Comments
 
-Telegram comments are messages in a channel's linked discussion group. To comment under channel posts:
+Telegram comments are messages in a channel's linked discussion group:
 
 1. Link a discussion group to the channel.
 2. Add the bot to that discussion group.
-3. Allow the discussion group ID in `ALLOWED_CHAT_IDS`.
-4. Allow the source channel username in `ALLOWED_CHANNEL_USERNAMES`.
+3. Add the discussion group ID to `ALLOWED_CHAT_IDS`.
+4. Set permitted source channel usernames in `ALLOWED_CHANNEL_USERNAMES`.
 
-The bot ignores direct channel-post updates, so it does not create separate channel posts.
+Normal group replies do not trigger conversational responses. The bot ignores direct channel-post updates, so it does not create separate channel posts.
+
+## Retrieval Limits
+
+- Thread discovery is best-effort, not a guarantee of completeness. It examines candidates visible on the requested tweet's page and follows available parent metadata, with bounded requests. Hidden or long threads may be incomplete.
+- Up to four distinct external article URLs are fetched per retrieved thread, with up to 10,000 characters retained per article before the overall page limit. Links inside fetched articles are not followed recursively.
+- Up to four linked tweet images are downloaded per message, with an 8 MB limit per image. JPEG, PNG, and WebP are supported; video/GIF playback and transcription are not implemented.
+- Profile/timeline URLs are not treated as single tweets for image retrieval.
+- X, the public FxTwitter API, and Jina Reader can fail, restrict access, or return partial content. The bot falls back where possible and instructs Gemini not to invent missing content. A fallback may not preserve thread, quote, or article coverage.
+- Summaries are generated by a model and can still contain mistakes; source retrieval is not independent verification of the source's claims.
+
+## Privacy
+
+Credentials and allowlists are loaded from environment variables or a local `.env` file, not embedded in the source. Never commit `.env`, API keys, bot tokens, or Telethon session files.
+
+This is not local-only processing: supplied text and images are sent to Gemini; tweet requests use X and the public FxTwitter API; readable page/article extraction uses Jina Reader. Do not send confidential content or sensitive URLs unless you accept those services processing them.
+
+Some Telegram-facing error handlers currently include raw exception text. This is not a comprehensive security-hardened deployment; keep access restricted and review error handling before using it for sensitive workloads.
